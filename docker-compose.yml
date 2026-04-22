@@ -1,0 +1,99 @@
+version: '3.8'
+
+services:
+  mongodb:
+    image: mongo:7.0
+    container_name: rag-mongodb
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: password123
+    volumes:
+      - mongodb_data:/data/db
+    networks:
+      - rag-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: rag-redis
+    ports:
+      - "6379:6379"
+    command: redis-server --requirepass redis123
+    volumes:
+      - redis_data:/data
+    networks:
+      - rag-network
+
+  backend:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+    container_name: rag-backend
+    ports:
+      - "5000:5000"
+    environment:
+      NODE_ENV: development
+      MONGODB_URI: mongodb://admin:password123@mongodb:27017/rag-chatbot?authSource=admin
+      REDIS_URL: redis://:redis123@redis:6379
+      ML_SERVICE_URL: http://ml-trainer:8100
+      PORT: 5000
+    depends_on:
+      - mongodb
+      - redis
+    volumes:
+      - ./apps/api:/app
+      - /app/node_modules
+    networks:
+      - rag-network
+
+  frontend:
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile.dev
+    container_name: rag-frontend
+    ports:
+      - "3000:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:5000/api/v1
+    depends_on:
+      - backend
+    volumes:
+      - ./apps/web:/app
+      - /app/node_modules
+      - /app/.next
+    networks:
+      - rag-network
+
+  ml-trainer:
+    build:
+      context: ./services/ml
+      dockerfile: Dockerfile
+    container_name: rag-ml-trainer
+    ports:
+      - "8100:8100"
+    environment:
+      MONGODB_URI: mongodb://admin:password123@mongodb:27017/rag-chatbot?authSource=admin
+      REDIS_URL: redis://:redis123@redis:6379
+      HOST: "0.0.0.0"
+      PORT: 8100
+      LOG_LEVEL: info
+      API_CALLBACK_URL: http://backend:5000/api/v1
+    depends_on:
+      - mongodb
+      - redis
+    volumes:
+      - ml_models:/app/models
+      - ml_uploads:/app/uploads
+    networks:
+      - rag-network
+
+volumes:
+  mongodb_data:
+  redis_data:
+  ml_models:
+  ml_uploads:
+
+networks:
+  rag-network:
+    driver: bridge

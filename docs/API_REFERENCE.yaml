@@ -1,0 +1,759 @@
+openapi: 3.0.0
+info:
+  title: RAG Chatbot Builder API
+  description: |
+    Enterprise-grade API for building company-specific RAG chatbots powered by Azure AI.
+    
+    ## Features
+    - Multi-tenant architecture
+    - Document upload and processing
+    - RAG-powered Q&A with streaming
+    - Real-time chat via Socket.io
+    - Analytics and usage tracking
+    
+    ## Authentication
+    All endpoints require Bearer token authentication:
+    ```
+    Authorization: Bearer <your-api-key>
+    ```
+  version: 1.0.0
+  contact:
+    name: API Support
+    email: support@ragchatbot.com
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: http://localhost:5000/api/v1
+    description: Local development
+  - url: https://rag-chatbot-api.azurewebsites.net/api/v1
+    description: Production
+
+tags:
+  - name: Companies
+    description: Company workspace management
+  - name: Documents
+    description: Document upload and management
+  - name: Chat
+    description: Chat conversations and messages
+  - name: Analytics
+    description: Usage statistics and insights
+  - name: Admin
+    description: Administrative operations
+
+paths:
+  /companies:
+    post:
+      tags: [Companies]
+      summary: Create a new company
+      description: Creates a new company workspace for document management and chatbot creation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, ownerId]
+              properties:
+                name:
+                  type: string
+                  example: "Acme Corporation"
+                ownerId:
+                  type: string
+                  example: "user_123"
+                customInstructions:
+                  type: string
+                  example: "Be professional and concise"
+                tone:
+                  type: string
+                  enum: [professional, casual, friendly, technical]
+                  default: professional
+                temperature:
+                  type: number
+                  minimum: 0
+                  maximum: 1
+                  default: 0.7
+      responses:
+        '201':
+          description: Company created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Company'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /companies/{companyId}:
+    get:
+      tags: [Companies]
+      summary: Get company details
+      parameters:
+        - $ref: '#/components/parameters/CompanyId'
+      responses:
+        '200':
+          description: Company details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Company'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    
+    patch:
+      tags: [Companies]
+      summary: Update company settings
+      parameters:
+        - $ref: '#/components/parameters/CompanyId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                customInstructions:
+                  type: string
+                tone:
+                  type: string
+                  enum: [professional, casual, friendly, technical]
+                temperature:
+                  type: number
+                  minimum: 0
+                  maximum: 1
+      responses:
+        '200':
+          description: Company updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Company'
+
+  /companies/user/{userId}:
+    get:
+      tags: [Companies]
+      summary: Get user's companies
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: List of companies
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  companies:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Company'
+
+  /documents/{companyId}/upload:
+    post:
+      tags: [Documents]
+      summary: Upload a document
+      description: Upload a document for processing and indexing (PDF, DOCX, TXT, MD)
+      parameters:
+        - $ref: '#/components/parameters/CompanyId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: Document file (max 100MB)
+                metadata:
+                  type: object
+                  properties:
+                    title:
+                      type: string
+                    description:
+                      type: string
+                    tags:
+                      type: array
+                      items:
+                        type: string
+      responses:
+        '201':
+          description: Document uploaded and processing started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Document'
+        '400':
+          description: Invalid file type or size
+        '413':
+          description: File too large (>100MB)
+
+  /documents/{companyId}:
+    get:
+      tags: [Documents]
+      summary: List company documents
+      parameters:
+        - $ref: '#/components/parameters/CompanyId'
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+            maximum: 100
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [uploading, processing, chunking, embedding, indexing, ready, failed]
+      responses:
+        '200':
+          description: List of documents
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  documents:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Document'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+
+  /documents/{companyId}/{documentId}:
+    get:
+      tags: [Documents]
+      summary: Get document details
+      parameters:
+        - $ref: '#/components/parameters/CompanyId'
+        - $ref: '#/components/parameters/DocumentId'
+      responses:
+        '200':
+          description: Document details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Document'
+
+  /documents/{documentId}:
+    delete:
+      tags: [Documents]
+      summary: Delete a document
+      description: Deletes the document and all associated chunks from the search index
+      parameters:
+        - $ref: '#/components/parameters/DocumentId'
+      responses:
+        '200':
+          description: Document deleted successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Document deleted successfully"
+    
+    patch:
+      tags: [Documents]
+      summary: Update document metadata
+      parameters:
+        - $ref: '#/components/parameters/DocumentId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                fileName:
+                  type: string
+                metadata:
+                  type: object
+      responses:
+        '200':
+          description: Document updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Document'
+
+  /chat/{companyId}/conversations:
+    post:
+      tags: [Chat]
+      summary: Create a new conversation
+      parameters:
+        - $ref: '#/components/parameters/CompanyId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                userId:
+                  type: string
+                metadata:
+                  type: object
+      responses:
+        '201':
+          description: Conversation created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conversation'
+
+  /chat/{companyId}/conversations/{conversationId}:
+    get:
+      tags: [Chat]
+      summary: Get conversation history
+      parameters:
+        - $ref: '#/components/parameters/CompanyId'
+        - name: conversationId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Conversation with messages
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conversation'
+
+  /chat/{companyId}/messages:
+    post:
+      tags: [Chat]
+      summary: Send a message (non-streaming)
+      description: Send a message and receive a complete response
+      parameters:
+        - $ref: '#/components/parameters/CompanyId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [conversationId, content]
+              properties:
+                conversationId:
+                  type: string
+                content:
+                  type: string
+                  example: "What is our refund policy?"
+                useCache:
+                  type: boolean
+                  default: true
+      responses:
+        '200':
+          description: Message response with sources
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    $ref: '#/components/schemas/ChatMessage'
+                  sources:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Source'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /chat/{companyId}/messages/stream:
+    post:
+      tags: [Chat]
+      summary: Send a message (streaming)
+      description: Send a message and receive streaming response (SSE)
+      parameters:
+        - $ref: '#/components/parameters/CompanyId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [conversationId, content]
+              properties:
+                conversationId:
+                  type: string
+                content:
+                  type: string
+      responses:
+        '200':
+          description: Server-Sent Events stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                example: |
+                  data: {"type":"token","content":"Our"}
+                  data: {"type":"token","content":" refund"}
+                  data: {"type":"token","content":" policy"}
+                  data: {"type":"sources","sources":[{"documentId":"doc_123","fileName":"policies.pdf","page":5}]}
+                  data: {"type":"done"}
+
+  /chat/messages/{messageId}/feedback:
+    post:
+      tags: [Chat]
+      summary: Submit message feedback
+      parameters:
+        - name: messageId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rating]
+              properties:
+                rating:
+                  type: string
+                  enum: [positive, negative]
+                comment:
+                  type: string
+      responses:
+        '200':
+          description: Feedback recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Feedback recorded"
+
+  /analytics/{companyId}:
+    get:
+      tags: [Analytics]
+      summary: Get usage analytics
+      parameters:
+        - $ref: '#/components/parameters/CompanyId'
+        - name: startDate
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: endDate
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Analytics data
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  totalQueries:
+                    type: integer
+                  totalDocuments:
+                    type: integer
+                  avgResponseTime:
+                    type: number
+                  avgTokensUsed:
+                    type: number
+                  userSatisfaction:
+                    type: number
+                    description: "% positive feedback"
+                  queriesPerDay:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        date:
+                          type: string
+                        count:
+                          type: integer
+
+  /admin/reindex/{companyId}:
+    post:
+      tags: [Admin]
+      summary: Reindex company documents
+      description: Triggers a full reindex of all company documents
+      parameters:
+        - $ref: '#/components/parameters/CompanyId'
+      responses:
+        '200':
+          description: Reindexing started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  totalDocuments:
+                    type: integer
+
+  /admin/usage/{companyId}:
+    get:
+      tags: [Admin]
+      summary: Get detailed usage metrics
+      parameters:
+        - $ref: '#/components/parameters/CompanyId'
+      responses:
+        '200':
+          description: Usage metrics
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  storage:
+                    type: object
+                    properties:
+                      usedMB:
+                        type: number
+                      limitMB:
+                        type: number
+                  apiCalls:
+                    type: object
+                    properties:
+                      total:
+                        type: integer
+                      monthlyLimit:
+                        type: integer
+                  costs:
+                    type: object
+                    properties:
+                      embeddingCost:
+                        type: number
+                      completionCost:
+                        type: number
+                      storageCost:
+                        type: number
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    CompanyId:
+      name: companyId
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Company ID
+    
+    DocumentId:
+      name: documentId
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Document ID
+
+  schemas:
+    Company:
+      type: object
+      properties:
+        _id:
+          type: string
+        name:
+          type: string
+        slug:
+          type: string
+        ownerId:
+          type: string
+        members:
+          type: array
+          items:
+            type: object
+            properties:
+              userId:
+                type: string
+              role:
+                type: string
+                enum: [owner, admin, member, viewer]
+        customInstructions:
+          type: string
+        tone:
+          type: string
+        temperature:
+          type: number
+        plan:
+          type: string
+          enum: [free, pro, enterprise]
+        documentCount:
+          type: integer
+        queryCount:
+          type: integer
+        storageUsedMB:
+          type: number
+        createdAt:
+          type: string
+          format: date-time
+
+    Document:
+      type: object
+      properties:
+        _id:
+          type: string
+        companyId:
+          type: string
+        fileName:
+          type: string
+        mimeType:
+          type: string
+        fileSizeBytes:
+          type: integer
+        status:
+          type: string
+          enum: [uploading, processing, chunking, embedding, indexing, ready, failed]
+        chunkCount:
+          type: integer
+        azureBlobUrl:
+          type: string
+        metadata:
+          type: object
+        uploadedBy:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    Conversation:
+      type: object
+      properties:
+        _id:
+          type: string
+        companyId:
+          type: string
+        userId:
+          type: string
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChatMessage'
+        messageCount:
+          type: integer
+        rating:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    ChatMessage:
+      type: object
+      properties:
+        _id:
+          type: string
+        role:
+          type: string
+          enum: [user, assistant, system]
+        content:
+          type: string
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/Source'
+        tokensUsed:
+          type: integer
+        latencyMs:
+          type: number
+        createdAt:
+          type: string
+          format: date-time
+
+    Source:
+      type: object
+      properties:
+        documentId:
+          type: string
+        fileName:
+          type: string
+        chunkId:
+          type: string
+        page:
+          type: integer
+        score:
+          type: number
+        snippet:
+          type: string
+
+    Pagination:
+      type: object
+      properties:
+        page:
+          type: integer
+        limit:
+          type: integer
+        total:
+          type: integer
+        pages:
+          type: integer
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+        message:
+          type: string
+        statusCode:
+          type: integer
+
+  responses:
+    BadRequest:
+      description: Bad request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    
+    Unauthorized:
+      description: Unauthorized
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: "Unauthorized"
+            message: "Missing or invalid authentication token"
+            statusCode: 401
+    
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    
+    RateLimited:
+      description: Rate limit exceeded
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: "TooManyRequests"
+            message: "Rate limit exceeded. Try again in 60 seconds."
+            statusCode: 429
+
+security:
+  - BearerAuth: []
